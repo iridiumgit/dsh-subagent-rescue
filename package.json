@@ -1,0 +1,31 @@
+{
+  "name": "dsh-subagent-model-rescue",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Automatically repair subagent sessions whose recorded provider/model is no longer available, and switch them to a configured fallback route.",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true
+    }
+  },
+  "files": [
+    "lib",
+    "cordis.patch.yml",
+    "locale",
+    "docs",
+    "icon.svg",
+    "README.md",
+    "client.js"
+  ]
+}

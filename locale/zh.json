@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "子代理自救",
+    "description": "监控并修复子代理：模型失效自动改写、复用督促、清理与并发上限。",
+    "detail": "docs/DETAIL.md"
+  }
+}

@@ -1,0 +1,4 @@
+- insert:
+    - id: subagent-model-rescue
+      name: dsh-subagent-model-rescue
+      config: {}

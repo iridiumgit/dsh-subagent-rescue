@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Subagent rescue",
+    "description": "Monitor and repair subagents: rewrite dead routes, nudge reuse, archive/delete stale children, and set the concurrency cap.",
+    "detail": "docs/DETAIL.md"
+  }
+}
