@@ -169,6 +169,9 @@ window.__ModuleLoader__.load({
 			const [dryRun, setDryRun] = useState(false);
 			const [chain, setChain] = useState([]);
 			const [pick, setPick] = useState("");
+			// Manual entry: the fallback chain must stay configurable even when the
+			// host model catalog is empty or unavailable.
+			const [manualRoute, setManualRoute] = useState("");
 
 			const [reuseEnabled, setReuseEnabled] = useState(true);
 			const [reusePolicy, setReusePolicy] = useState("hint");
@@ -194,6 +197,10 @@ window.__ModuleLoader__.load({
 			const [auditPath, setAuditPath] = useState("");
 
 			const [groups, setGroups] = useState([]);
+			// Diagnostics for the model catalog: an empty `groups` used to fail silently,
+			// leaving only "没有已配置的模型" with no reason. Keep the real cause visible.
+			const [catalogError, setCatalogError] = useState("");
+			const [catalogFailures, setCatalogFailures] = useState([]);
 			const [invRows, setInvRows] = useState([]);
 			const [invRoot, setInvRoot] = useState("");
 			const [invLoading, setInvLoading] = useState(false);
@@ -275,12 +282,32 @@ window.__ModuleLoader__.load({
 							setCapacity(subagentNs.value?.maxActiveSubagents ?? 8);
 							setCapacityRevision(subagentNs.revision ?? null);
 						}
-						try {
-							const catalog = unwrap(await remote.session.modelCatalog());
-							if (!cancelled) setGroups(Array.isArray(catalog?.groups) ? catalog.groups : []);
-						} catch {
-							if (!cancelled) setGroups([]);
-						}
+						// Model catalog: read it independently of settings.describe (so a
+						// describe failure cannot take it down) and retry when it comes back
+						// empty. Providers may still be registering while the page mounts;
+						// a single early read used to leave the picker empty for good.
+						const readCatalog = async (attempt) => {
+							if (cancelled) return;
+							try {
+								const catalog = unwrap(await remote.session.modelCatalog());
+								const list = Array.isArray(catalog?.groups) ? catalog.groups : [];
+								const fails = Array.isArray(catalog?.failures) ? catalog.failures : [];
+								if (cancelled) return;
+								setGroups(list);
+								setCatalogFailures(fails);
+								setCatalogError("");
+								if (list.length === 0 && fails.length === 0 && attempt < 5) {
+									setTimeout(() => void readCatalog(attempt + 1), 500 * (attempt + 1));
+								}
+							} catch (error) {
+								if (cancelled) return;
+								setGroups([]);
+								setCatalogFailures([]);
+								setCatalogError(describeError(error));
+								if (attempt < 3) setTimeout(() => void readCatalog(attempt + 1), 700 * (attempt + 1));
+							}
+						};
+						void readCatalog(0);
 						if (!cancelled) {
 							setStatus("ready");
 							setTimeout(() => {
@@ -591,6 +618,26 @@ window.__ModuleLoader__.load({
 				setMessage("");
 			}
 
+			function addManual() {
+				const raw = manualRoute.trim();
+				if (raw === "") return;
+				// Accept "provider/model", "provider / model" and whitespace variants.
+				const parts = raw.split(/[\/]/).map((part) => part.trim()).filter((part) => part !== "");
+				if (parts.length !== 2) {
+					setMessage("请按 provider/model 格式填写，例如 scwoool/deepseek-v4.1-flash");
+					return;
+				}
+				const provider = parts[0];
+				const model = parts[1];
+				if (chain.some((route) => route.provider === provider && route.model === model)) {
+					setMessage("已在列表中");
+					return;
+				}
+				setChain((current) => [...current, { provider, model }]);
+				setManualRoute("");
+				setMessage("");
+			}
+
 			function move(index, delta) {
 				setChain((current) => {
 					const next = [...current];
@@ -764,6 +811,26 @@ window.__ModuleLoader__.load({
 							h("select", { style: S.wide, value: pick, onChange: (event) => setPick(event.target.value) }, h("option", { value: "" }, groups.length === 0 ? "没有已配置的模型" : "选择要添加的模型…"), options),
 							h("button", { type: "button", style: S.button, onClick: addPicked, disabled: pick === "" }, "添加"),
 						),
+						h("div", { style: S.row },
+							h("input", {
+								type: "text",
+								style: S.wide,
+								value: manualRoute,
+								placeholder: "或手动填写 provider/model",
+								onChange: (event) => setManualRoute(event.target.value),
+								onKeyDown: (event) => { if (event.key === "Enter") addManual(); },
+							}),
+							h("button", { type: "button", style: S.button, onClick: addManual, disabled: manualRoute.trim() === "" }, "手动添加"),
+						),
+						// Model catalog diagnostics: never leave an empty dropdown unexplained.
+						groups.length === 0
+							? h("p", { style: S.message },
+								catalogError !== ""
+									? "模型目录读取失败：" + catalogError
+									: catalogFailures.length > 0
+										? "所有 provider 的模型目录都查询失败：" + catalogFailures.map((row) => (row.name ?? row.id) + " → " + (row.message ?? "未知错误")).join("；")
+										: "宿主的模型目录为空：没有任何 provider 报告可用模型。")
+							: null,
 					),
 					h(
 						"div",
