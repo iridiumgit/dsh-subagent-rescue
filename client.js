@@ -19,6 +19,16 @@ window.__ModuleLoader__.load({
 		const { useEffect, useState } = React;
 
 		const NS_HINT = "subagent-model-rescue";
+		// Column widths shared by the detached header table and the scrolling body
+		// table, so both render identical column geometry.
+		const rootColumns = (h) =>
+			h("colgroup", null,
+				h("col", { style: { width: 36 } }),
+				h("col", { style: { width: "52%" } }),
+				h("col", { style: { width: "26%" } }),
+				h("col", { style: { width: "22%" } }),
+			);
+
 		const TABS = [
 			["global", "全局设置"],
 			["config", "自救配置"],
@@ -194,6 +204,7 @@ window.__ModuleLoader__.load({
 			const [rootsLoading, setRootsLoading] = useState(false);
 			const [selectedRoots, setSelectedRoots] = useState({});
 			const [showArchived, setShowArchived] = useState(false);
+			const [rootSearch, setRootSearch] = useState("");
 			const [fixModel, setFixModel] = useState("");
 			const [fixPreset, setFixPreset] = useState("");
 			const [fixMessage, setFixMessage] = useState("");
@@ -398,6 +409,7 @@ window.__ModuleLoader__.load({
 					const data = await readJson(response);
 					if (data?.ok !== true) throw new Error(data?.error ?? "preset status failed");
 					setPresetStatus(data.value);
+					if (Array.isArray(data.value?.roster)) setRosterIds(data.value.roster);
 				} catch (error) {
 					setPresetMessage("读取失败：" + describeError(error));
 				}
@@ -547,41 +559,6 @@ window.__ModuleLoader__.load({
 					setDeadMessage("修复失败：" + describeError(error));
 				} finally {
 					setRepairing(false);
-				}
-			}
-
-			async function loadPresetStatus() {
-				setPresetMessage("");
-				try {
-					const response = await fetch("/api/subagent-rescue/preset-status");
-					const data = await readJson(response);
-					if (data?.ok !== true) throw new Error(data?.error ?? "preset status failed");
-					setPresetStatus(data.value);
-				} catch (error) {
-					setPresetMessage("读取失败：" + describeError(error));
-				}
-			}
-
-			async function runPresetRepair(dryRun) {
-				setPresetBusy(true);
-				setPresetMessage(dryRun ? "演练中…" : "修复中…");
-				try {
-					const response = await fetch("/api/subagent-rescue/preset-repair", {
-						method: "POST",
-						headers: { "content-type": "application/json" },
-						body: JSON.stringify({ dryRun, target: presetTarget }),
-					});
-					const data = await readJson(response);
-					if (data?.ok !== true) throw new Error(data?.error ?? "preset repair failed");
-					const v = data.value;
-					setPresetMessage(
-						(dryRun ? "演练完成：" : "修复完成：") + "写入 " + v.written + " · 跳过 " + v.noop + " · 失败 " + v.failed + " · 延后 " + v.skipped,
-					);
-					await loadPresetStatus();
-				} catch (error) {
-					setPresetMessage("修复失败：" + describeError(error));
-				} finally {
-					setPresetBusy(false);
 				}
 			}
 
@@ -872,12 +849,14 @@ window.__ModuleLoader__.load({
 
 			// ---------------------------------------------------------- 4 修复清理
 			function renderFix() {
+				const query = rootSearch.trim().toLowerCase();
+				const visibleRoots = query === "" ? roots : roots.filter((row) => String(row.sessionId).toLowerCase().includes(query));
 				const selectedIds = Object.keys(selectedRoots).filter((id) => selectedRoots[id]);
-				const allSelected = roots.length > 0 && selectedIds.length === roots.length;
+				const allSelected = visibleRoots.length > 0 && visibleRoots.every((row) => selectedRoots[row.sessionId] === true);
 				const toggleRoot = (id, on) => setSelectedRoots((cur) => ({ ...cur, [id]: on }));
 				const toggleAll = (on) => {
-					const next = {};
-					for (const row of roots) next[row.sessionId] = on;
+					const next = { ...selectedRoots };
+					for (const row of visibleRoots) next[row.sessionId] = on;
 					setSelectedRoots(next);
 				};
 				const modelOptions = [];
@@ -905,28 +884,42 @@ window.__ModuleLoader__.load({
 							h("button", { type: "button", style: S.small, onClick: () => loadRoots() }, "刷新"),
 						),
 						rootsMessage ? h("p", { style: S.message }, rootsMessage) : null,
+						// Search box: filtering client-side over the already-loaded list.
+						h("div", { style: S.row },
+							h("input", {
+								type: "search",
+								style: S.wide,
+								value: rootSearch,
+								placeholder: "搜索会话 ID",
+								onChange: (event) => setRootSearch(event.target.value),
+							}),
+							rootSearch === "" ? null : h("button", { type: "button", style: S.small, onClick: () => setRootSearch("") }, "清除"),
+							h("span", { style: S.hint }, "匹配 " + visibleRoots.length + " / " + roots.length),
+						),
+						// The header lives OUTSIDE the scroll box: a sticky header over a
+						// translucent page background let the first row show through.
+						h(
+							"table",
+							{ style: { ...S.table, marginBottom: 0 } },
+							rootColumns(h),
+							h("thead", null, h("tr", null,
+								h("th", { style: S.th }, ""),
+								h("th", { style: S.th }, "会话"),
+								h("th", { style: S.thRight }, "子代理"),
+								h("th", { style: S.thRight }, "归档"),
+							)),
+						),
 						h(
 							"div",
 							{ style: S.scrollBox },
 							h(
 								"table",
 								{ style: S.table },
-								h("colgroup", null,
-									h("col", { style: { width: 36 } }),
-									h("col", { style: { width: "52%" } }),
-									h("col", { style: { width: "26%" } }),
-									h("col", { style: { width: "22%" } }),
-								),
-								h("thead", null, h("tr", null,
-									h("th", { style: S.th }, ""),
-									h("th", { style: S.thSticky }, "会话"),
-									h("th", { style: S.thRight }, "子代理"),
-									h("th", { style: S.thRight }, "归档"),
-								)),
+								rootColumns(h),
 								h("tbody", null,
-									roots.length === 0
-										? h("tr", null, h("td", { style: { ...S.td, textAlign: "center", opacity: 0.6 }, colSpan: 4 }, "没有主会话。"))
-										: roots.map((row) =>
+									visibleRoots.length === 0
+										? h("tr", null, h("td", { style: { ...S.td, textAlign: "center", opacity: 0.6 }, colSpan: 4 }, roots.length === 0 ? "没有主会话。" : "没有匹配的会话。"))
+										: visibleRoots.map((row) =>
 												h("tr", { key: row.sessionId, style: S.tr },
 													h("td", { style: S.td }, h("input", { type: "checkbox", checked: selectedRoots[row.sessionId] === true, onChange: (event) => toggleRoot(row.sessionId, event.target.checked) })),
 													h("td", { style: S.td }, h("code", { style: S.code, title: row.sessionId }, shortId(row.sessionId))),
