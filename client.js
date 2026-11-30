@@ -20,13 +20,11 @@ window.__ModuleLoader__.load({
 
 		const NS_HINT = "subagent-model-rescue";
 		const TABS = [
-			["overview", "概览"],
-			["rescue", "模型自救"],
-			["preset", "预设自救"],
+			["global", "全局设置"],
+			["config", "自救配置"],
 			["reuse", "复用督促"],
-			["cleanup", "清理与容量"],
-			["monitor", "监控"],
-			["advanced", "高级"],
+			["fix", "修复清理"],
+			["monitor", "失效监控"],
 		];
 
 		// Always a root-relative path. DSH serves the client and its routes from
@@ -100,6 +98,9 @@ window.__ModuleLoader__.load({
 			panelHead: { display: "flex", alignItems: "baseline", gap: 10, flexWrap: "wrap" },
 			panelTitle: { fontSize: 14, fontWeight: 600 },
 			statLabel: { fontSize: 12, opacity: 0.6, margin: 0 },
+			scrollBox: { maxHeight: 340, overflowY: "auto", overflowX: "hidden" },
+			thSticky: { position: "sticky", top: 0, zIndex: 1, background: "rgba(30,30,40,0.96)", textAlign: "left", padding: "8px 10px", borderBottom: "1px solid rgba(127,127,127,0.3)", opacity: 0.9, fontWeight: 500 },
+			danger: { padding: "7px 14px", borderRadius: 9, border: "1px solid rgba(248,113,113,0.55)", background: "rgba(248,113,113,0.14)", color: "inherit", cursor: "pointer", fontSize: 13 },
 			routeList: { display: "flex", flexDirection: "column", gap: 4 },
 			routeRow: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, padding: "5px 9px", borderRadius: 8, background: "rgba(127,127,127,0.07)" },
 			routeText: { fontSize: 12, fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
@@ -188,6 +189,17 @@ window.__ModuleLoader__.load({
 			const [invLoading, setInvLoading] = useState(false);
 			const [invMessage, setInvMessage] = useState("");
 			const [selected, setSelected] = useState({});
+			const [roots, setRoots] = useState([]);
+			const [rootsMessage, setRootsMessage] = useState("");
+			const [rootsLoading, setRootsLoading] = useState(false);
+			const [selectedRoots, setSelectedRoots] = useState({});
+			const [showArchived, setShowArchived] = useState(false);
+			const [fixModel, setFixModel] = useState("");
+			const [fixPreset, setFixPreset] = useState("");
+			const [fixMessage, setFixMessage] = useState("");
+			const [fixing, setFixing] = useState(false);
+			const [reuseCount, setReuseCount] = useState(null);
+			const [rosterIds, setRosterIds] = useState([]);
 			const [deadStatus, setDeadStatus] = useState(null);
 			const [presetStatus, setPresetStatus] = useState(null);
 			const [presetMessage, setPresetMessage] = useState("");
@@ -229,6 +241,9 @@ window.__ModuleLoader__.load({
 						setReusePolicy(v.reusePolicy === "deny" ? "deny" : "hint");
 						setReuseMaxListed(v.reuseMaxListed ?? 6);
 						setReuseCacheSeconds(v.reuseCacheSeconds ?? 60);
+						setPresetRescueEnabled(v.presetRescueEnabled !== false);
+						setPresetTarget(v.presetTarget ?? "");
+						setPresetRepairRoots(v.presetRepairRoots !== false);
 						setCleanupEnabled(v.cleanupEnabled !== false);
 						setAllowClose(v.allowClose !== false);
 						setAllowArchive(v.allowArchive !== false);
@@ -357,6 +372,146 @@ window.__ModuleLoader__.load({
 					setInvMessage("读取失败：" + describeError(error));
 				} finally {
 					setInvLoading(false);
+				}
+			}
+
+			async function loadRoots() {
+				setRootsLoading(true);
+				setRootsMessage("");
+				try {
+					const response = await fetch(apiUrl("/api/subagent-rescue/roots" + (showArchived ? "?archived=1" : "")));
+					const data = await readJson(response);
+					if (data?.ok !== true) throw new Error(data?.error ?? "roots failed");
+					setRoots(Array.isArray(data.value?.roots) ? data.value.roots : []);
+					setSelectedRoots({});
+				} catch (error) {
+					setRootsMessage("读取失败：" + describeError(error));
+				} finally {
+					setRootsLoading(false);
+				}
+			}
+
+			async function loadPresetStatus() {
+				setPresetMessage("");
+				try {
+					const response = await fetch(apiUrl("/api/subagent-rescue/preset-status"));
+					const data = await readJson(response);
+					if (data?.ok !== true) throw new Error(data?.error ?? "preset status failed");
+					setPresetStatus(data.value);
+				} catch (error) {
+					setPresetMessage("读取失败：" + describeError(error));
+				}
+			}
+
+			async function runPresetRepair(dryRun) {
+				if (presetTarget === "") {
+					setPresetMessage("先在「自救配置」里设置失效后改写为哪个预设。");
+					return;
+				}
+				setRepairing(true);
+				setPresetMessage(dryRun ? "演练中…" : "修复中…");
+				try {
+					const response = await fetch(apiUrl("/api/subagent-rescue/preset-repair"), {
+						method: "POST",
+						headers: { "content-type": "application/json" },
+						body: JSON.stringify({ target: presetTarget, dryRun }),
+					});
+					const data = await readJson(response);
+					if (data?.ok !== true) throw new Error(data?.error ?? "preset repair failed");
+					const v = data.value;
+					setPresetMessage((dryRun ? "演练完成：" : "修复完成：") + "写入 " + v.written + " · 跳过 " + v.noop + " · 失败 " + v.failed + " · 延后 " + v.skipped);
+					await loadPresetStatus();
+				} catch (error) {
+					setPresetMessage("修复失败：" + describeError(error));
+				} finally {
+					setRepairing(false);
+				}
+			}
+
+			async function loadReuseCount() {
+				try {
+					const response = await fetch(apiUrl("/api/subagent-rescue/reuse-preview"));
+					const data = await readJson(response);
+					if (data?.ok === true) setReuseCount(data.value?.count ?? null);
+				} catch {
+					setReuseCount(null);
+				}
+			}
+
+			/** Apply the chosen model and/or preset to every subagent of the selected roots. */
+			async function runFix(dryRun) {
+				const rootIds = Object.keys(selectedRoots).filter((id) => selectedRoots[id]);
+				if (rootIds.length === 0) {
+					setFixMessage("先勾选主会话。");
+					return;
+				}
+				if (fixModel === "" && fixPreset === "") {
+					setFixMessage("模型和预设都没选，没有可执行的改动。");
+					return;
+				}
+				setFixing(true);
+				setFixMessage(dryRun ? "演练中…" : "修复中…");
+				const lines = [];
+				try {
+					for (const rootId of rootIds) {
+						if (fixModel !== "") {
+							const [provider, model] = JSON.parse(fixModel);
+							const response = await fetch(apiUrl("/api/subagent-rescue/repair"), {
+								method: "POST",
+								headers: { "content-type": "application/json" },
+								body: JSON.stringify({ rootId, target: { provider, model }, dryRun }),
+							});
+							const data = await readJson(response);
+							if (data?.ok !== true) throw new Error(data?.error ?? "repair failed");
+							lines.push(shortId(rootId) + " 模型：" + (dryRun ? "待写 " : "写入 ") + data.value.written + " · 跳过 " + data.value.noop + " · 失败 " + data.value.failed);
+						}
+						if (fixPreset !== "") {
+							const response = await fetch(apiUrl("/api/subagent-rescue/preset-repair"), {
+								method: "POST",
+								headers: { "content-type": "application/json" },
+								body: JSON.stringify({ rootId, target: fixPreset, dryRun }),
+							});
+							const data = await readJson(response);
+							if (data?.ok !== true) throw new Error(data?.error ?? "preset repair failed");
+							lines.push(shortId(rootId) + " 预设：" + (dryRun ? "待写 " : "写入 ") + data.value.written + " · 跳过 " + data.value.noop + " · 失败 " + data.value.failed);
+						}
+					}
+					setFixMessage((dryRun ? "演练完成：" : "修复完成：") + "\n" + lines.join("\n"));
+				} catch (error) {
+					setFixMessage("执行失败：" + describeError(error) + (lines.length ? "\n" + lines.join("\n") : ""));
+				} finally {
+					setFixing(false);
+				}
+			}
+
+			/** Delete every descendant of the selected roots, keeping the roots themselves. */
+			async function deleteDescendants() {
+				const rootIds = Object.keys(selectedRoots).filter((id) => selectedRoots[id]);
+				if (rootIds.length === 0) {
+					setFixMessage("先勾选主会话。");
+					return;
+				}
+				if (!window.confirm("将删除 " + rootIds.length + " 个主会话下的全部子代理（主会话本身保留）。不可恢复，确定？")) return;
+				setFixing(true);
+				setFixMessage("删除中…");
+				const lines = [];
+				try {
+					for (const rootId of rootIds) {
+						const response = await fetch(apiUrl("/api/subagent-rescue/delete-descendants"), {
+							method: "POST",
+							headers: { "content-type": "application/json" },
+							body: JSON.stringify({ rootId, confirm: true }),
+						});
+						const data = await readJson(response);
+						if (data?.ok !== true) throw new Error(data?.error ?? "delete failed");
+						lines.push(shortId(rootId) + "：删除 " + data.value.deleted + " · 拒绝 " + data.value.refused + "（共 " + data.value.total + "）");
+					}
+					setFixMessage("删除完成：\n" + lines.join("\n"));
+					await loadRoots();
+				} catch (error) {
+					setFixMessage("删除失败：" + describeError(error) + (lines.length ? "\n" + lines.join("\n") : ""));
+				} finally {
+					setFixing(false);
 				}
 			}
 
@@ -500,6 +655,9 @@ window.__ModuleLoader__.load({
 								reusePolicy,
 								reuseMaxListed,
 								reuseCacheSeconds,
+								presetRescueEnabled,
+								presetTarget,
+								presetRepairRoots,
 								cleanupEnabled,
 								allowClose,
 								allowArchive,
@@ -560,29 +718,33 @@ window.__ModuleLoader__.load({
 				);
 			}
 
-			function renderOverview() {
+			// ---------------------------------------------------------- 1 全局设置
+			function renderGlobal() {
 				return h(
 					"div",
 					{ style: S.section },
 					h("div", { style: S.stats },
-						h("div", { style: S.stat }, h("p", { style: S.label }, "子代理"), h("p", { style: S.statValue }, String(subagents.length)), h("p", { style: S.hint }, "live " + liveCount + " / cold " + (subagents.length - liveCount))),
-						h("div", { style: S.stat }, h("p", { style: S.label }, "并发上限"), h("p", { style: S.statValue }, String(capacity)), h("p", { style: S.hint }, capacityEnabled ? "可调整" : "只读")),
-						h("div", { style: S.stat }, h("p", { style: S.label }, "模型自救"), h("p", { style: S.statValue }, rescueEnabled ? "开" : "关"), h("p", { style: S.hint }, dryRun ? "演练模式" : "正常")),
-						h("div", { style: S.stat }, h("p", { style: S.label }, "复用督促"), h("p", { style: S.statValue }, reuseEnabled ? (reusePolicy === "deny" ? "拒绝新建" : "只提示") : "关"), h("p", { style: S.hint }, "清单 " + reuseMaxListed + " 个")),
+						h("div", { style: S.stat }, h("p", { style: S.statLabel }, "子代理"), h("p", { style: S.statValue }, String(subagents.length)), h("p", { style: S.hint }, "live " + liveCount + " / cold " + (subagents.length - liveCount))),
+						h("div", { style: S.stat }, h("p", { style: S.statLabel }, "并发上限"), h("p", { style: S.statValue }, String(capacity)), h("p", { style: S.hint }, capacityEnabled ? "可调整" : "只读")),
+						h("div", { style: S.stat }, h("p", { style: S.statLabel }, "模型自救"), h("p", { style: S.statValue }, rescueEnabled ? "开" : "关"), h("p", { style: S.hint }, dryRun ? "演练模式" : "正常")),
+						h("div", { style: S.stat }, h("p", { style: S.statLabel }, "预设自救"), h("p", { style: S.statValue }, presetRescueEnabled ? "开" : "关"), h("p", { style: S.hint }, presetTarget ? "→ " + presetTarget : "未设回退")),
 					),
-					h("div", { style: S.section },
-						h("p", { style: S.label }, "插件总开关"),
-						h(Toggle, { checked: enabled, onChange: setEnabled, label: "启用子代理自救", hint: "关闭后所有自动行为停止；监控与只读清单仍可用。" }),
+					h(
+						"div",
+						{ style: S.panel },
+						h("div", { style: S.panelHead }, h("span", { style: S.panelTitle }, "功能开关")),
+						h(Toggle, { checked: enabled, onChange: setEnabled, label: "插件总开关", hint: "关闭后所有自动行为停止，仅保留只读。" }),
+						h(Toggle, { checked: rescueEnabled, onChange: setRescueEnabled, label: "启用模型自救", hint: "失效路由可扫描、可修复。" }),
+						h(Toggle, { checked: presetRescueEnabled, onChange: setPresetRescueEnabled, label: "启用预设自救", hint: "失效预设可扫描、可修复。" }),
+						h(Toggle, { checked: reuseEnabled, onChange: setReuseEnabled, label: "启用复用督促", hint: "每轮提示模型优先继续旧子代理。" }),
 					),
-					h("div", { style: S.section },
-						h("p", { style: S.label }, "快捷"),
-						h("p", { style: S.hint }, "扫描/修复/清单/释放/归档/删除都在对话工具里：subagent_model_status、subagent_model_repair、subagent_inventory、subagent_close、subagent_archive、subagent_delete。"),
-					),
+					h("button", { type: "button", style: S.button, onClick: save, disabled: saving }, saving ? "保存中…" : "保存"),
 					statusLine(),
 				);
 			}
 
-			function renderRescue() {
+			// ---------------------------------------------------------- 2 自救配置
+			function renderConfig() {
 				const options = [];
 				for (const group of groups) {
 					const models = Array.isArray(group.models) ? group.models : [];
@@ -593,13 +755,44 @@ window.__ModuleLoader__.load({
 						),
 					);
 				}
-				const disabled = !rescueEnabled ? S.disabled : undefined;
+				const presetOptions = (typeof rosterIds !== "undefined" && Array.isArray(rosterIds) ? rosterIds : []).map((id) => h("option", { key: id, value: id }, id));
 				return h(
 					"div",
 					{ style: S.section },
-					h(Toggle, { checked: rescueEnabled, onChange: setRescueEnabled, label: "启用模型自救", hint: "关闭后自动修复与失败切换停止；手动扫描/修复仍可用。" }),
-					h("div", { style: { ...S.section, ...(disabled ?? {}) } },
-						h(Toggle, { checked: autoRepairOnSessionOpen, onChange: setAutoRepairOnSessionOpen, label: "打开主会话时自动修复其后代" }),
+					h(
+						"div",
+						{ style: S.panel },
+						h("div", { style: S.panelHead }, h("span", { style: S.panelTitle }, "模型自救")),
+						h("p", { style: S.hint }, "失效后按顺序尝试下面列表，第一个可用者胜。空列表 = 跟随主会话当前模型。"),
+						h(
+							"div",
+							{ style: S.list },
+							chain.length === 0
+								? h("p", { style: S.hint }, "还没有添加任何模型（= 跟随主会话）。")
+								: chain.map((route, index) =>
+										h(
+											"div",
+											{ key: route.provider + "::" + route.model, style: S.item },
+											h("span", { style: S.index }, String(index + 1)),
+											h("span", { style: S.mono }, routeLabel(route)),
+											h("span", { style: { display: "flex", gap: 6 } },
+												h("button", { type: "button", style: S.small, onClick: () => moveChain(index, -1) }, "↑"),
+												h("button", { type: "button", style: S.small, onClick: () => moveChain(index, 1) }, "↓"),
+												h("button", { type: "button", style: S.small, onClick: () => removeChain(index) }, "移除"),
+											),
+										),
+									),
+						),
+						h("div", { style: S.row },
+							h("select", { style: S.wide, value: pick, onChange: (event) => setPick(event.target.value) }, h("option", { value: "" }, groups.length === 0 ? "没有已配置的模型" : "选择要添加的模型…"), options),
+							h("button", { type: "button", style: S.button, onClick: addPicked, disabled: pick === "" }, "添加"),
+						),
+					),
+					h(
+						"div",
+						{ style: S.panel },
+						h("div", { style: S.panelHead }, h("span", { style: S.panelTitle }, "模型自救参数")),
+						h(Toggle, { checked: autoRepairOnSessionOpen, onChange: setAutoRepairOnSessionOpen, label: "打开主会话时修复其后代" }),
 						h(Toggle, { checked: repairOnStartup, onChange: setRepairOnStartup, label: "启动时全量修复" }),
 						h(NumberField, { label: "启动延迟", value: startupDelaySeconds, min: 0, max: 120, onChange: setStartupDelaySeconds, suffix: "秒" }),
 						h(Toggle, { checked: autoSwitchOnFailure, onChange: setAutoSwitchOnFailure, label: "请求连续失败后自动切换" }),
@@ -607,27 +800,32 @@ window.__ModuleLoader__.load({
 						h(NumberField, { label: "统计窗口", value: failureWindowMinutes, min: 1, max: 1440, onChange: setFailureWindowMinutes, suffix: "分钟" }),
 						h(Toggle, { checked: dryRun, onChange: setDryRun, label: "演练模式", hint: "只记录准备写什么，不改写任何会话。" }),
 					),
-					h("div", { style: S.section },
-						h("p", { style: S.label }, "切换列表（按顺序尝试；空 = 跟随主会话当前模型）"),
-						h("div", { style: S.list },
-							chain.length === 0 ? h("p", { style: S.hint }, "还没有添加任何模型。") : chain.map((route, index) =>
-								h("div", { key: route.provider + "::" + route.model, style: S.item },
-									h("span", { style: S.index }, String(index + 1)),
-									h("span", { style: S.mono }, routeLabel(route)),
-									h("span", { style: { display: "flex", gap: 6 } },
-										h("button", { type: "button", style: S.small, onClick: () => move(index, -1) }, "↑"),
-										h("button", { type: "button", style: S.small, onClick: () => move(index, 1) }, "↓"),
-										h("button", { type: "button", style: S.small, onClick: () => removeAt(index) }, "移除"),
-									),
-								),
+					h(
+						"div",
+						{ style: S.panel },
+						h("div", { style: S.panelHead }, h("span", { style: S.panelTitle }, "预设自救")),
+						h("div", { style: S.row },
+							h("span", { style: S.label }, "失效后改写为"),
+							h("select", { style: S.input, value: presetTarget, onChange: (event) => setPresetTarget(event.target.value) },
+								h("option", { value: "" }, "未设置（不修复）"),
+								presetOptions,
 							),
 						),
+						h(Toggle, { checked: presetRepairRoots, onChange: setPresetRepairRoots, label: "同时修复主会话" }),
+					),
+					h(
+						"div",
+						{ style: S.panel },
+						h("div", { style: S.panelHead }, h("span", { style: S.panelTitle }, "范围与审计")),
+						h(Toggle, { checked: repairRootSessions, onChange: setRepairRootSessions, label: "同时修主会话" }),
+						h(Toggle, { checked: pinInheritedChildren, onChange: setPinInheritedChildren, label: "修复无自身选择的子代理" }),
+						h(NumberField, { label: "单次上限", value: maxRepairsPerRun, min: 1, max: 500, onChange: setMaxRepairsPerRun, suffix: "个" }),
+						h(NumberField, { label: "探测超时", value: capabilityTimeoutMs, min: 500, max: 30000, onChange: setCapabilityTimeoutMs, suffix: "ms" }),
+						h(NumberField, { label: "缓存", value: cacheTtlSeconds, min: 5, max: 3600, onChange: setCacheTtlSeconds, suffix: "秒" }),
+						h(Toggle, { checked: auditLog, onChange: setAuditLog, label: "写审计日志" }),
 						h("div", { style: S.row },
-							h("select", { style: S.wide, value: pick, onChange: (event) => setPick(event.target.value) },
-								h("option", { value: "" }, groups.length === 0 ? "没有已配置的模型" : "选择要添加的模型…"),
-								options,
-							),
-							h("button", { type: "button", style: S.button, onClick: addPicked, disabled: pick === "" }, "添加"),
+							h("span", { style: S.label }, "审计路径"),
+							h("input", { type: "text", style: S.wide, value: auditPath, placeholder: "默认 ~/.dsh/logs/subagent-model-rescue/audit.jsonl", onChange: (event) => setAuditPath(event.target.value) }),
 						),
 					),
 					h("button", { type: "button", style: S.button, onClick: save, disabled: saving }, saving ? "保存中…" : "保存"),
@@ -635,302 +833,210 @@ window.__ModuleLoader__.load({
 				);
 			}
 
+			// ---------------------------------------------------------- 3 复用督促
 			function renderReuse() {
-				const preview = subagents.slice(0, reuseMaxListed);
 				const disabled = !reuseEnabled ? S.disabled : undefined;
 				return h(
 					"div",
 					{ style: S.section },
-					h(Toggle, { checked: reuseEnabled, onChange: setReuseEnabled, label: "启用复用督促", hint: "每步注入可复用子代理清单，提示模型优先 send_message。" }),
-					h("div", { style: { ...S.section, ...(disabled ?? {}) } },
+					h(
+						"div",
+						{ style: S.panel },
+						h(Toggle, { checked: reuseEnabled, onChange: setReuseEnabled, label: "启用复用督促" }),
+						h("p", { style: S.hint }, "子代理创建后不会自动回收。开启后，每轮对话会把「还能继续用的子代理」告诉模型，提示它优先接着用，而不是再新建一个。"),
+					),
+					h(
+						"div",
+						{ style: { ...S.panel, ...(disabled ?? {}) } },
+						h("div", { style: S.panelHead }, h("span", { style: S.panelTitle }, "策略")),
 						h("div", { style: S.row },
-							h("span", { style: S.label }, "策略"),
 							h("select", { style: S.input, value: reusePolicy, onChange: (event) => setReusePolicy(event.target.value) },
 								h("option", { value: "hint" }, "只提示"),
-								h("option", { value: "deny" }, "有可复用时拒绝新建"),
+								h("option", { value: "deny" }, "拒绝新建"),
 							),
+							h("span", { style: S.hint }, reusePolicy === "deny" ? "清单非空时禁止新建子代理（可用 force_new 显式放行）。" : "模型看到清单，自主决定。"),
 						),
-						h(NumberField, { label: "清单最多", value: reuseMaxListed, min: 1, max: 20, onChange: setReuseMaxListed, suffix: "个" }),
-						h(NumberField, { label: "缓存", value: reuseCacheSeconds, min: 5, max: 600, onChange: setReuseCacheSeconds, suffix: "秒" }),
+						h(NumberField, { label: "每轮最多列出", value: reuseMaxListed, min: 1, max: 20, onChange: setReuseMaxListed, suffix: "个" }),
+						h(NumberField, { label: "清单刷新间隔", value: reuseCacheSeconds, min: 5, max: 600, onChange: setReuseCacheSeconds, suffix: "秒" }),
 					),
-					h("div", { style: S.section },
-						h("p", { style: S.label }, "当前可复用（预览）"),
-						preview.length === 0 ? h("p", { style: S.hint }, "当前没有可复用的子代理。") : preview.map((row) =>
-							h("div", { key: row.sessionId, style: S.item },
-								h("span", { style: S.mono }, shortId(row.sessionId) + "  ·  " + (row.parentSessionId ? "父 " + shortId(row.parentSessionId) : "root")),
-								h("span", { style: S.hint }, row.live ? "live" : "cold"),
-							),
-						),
+					h("div", { style: S.row },
+						h("span", { style: S.label }, "当前可复用："),
+						h("span", { style: S.value }, reuseCount === null ? "—" : String(reuseCount) + " 个"),
+						h("span", { style: { flex: 1 } }),
+						h("button", { type: "button", style: S.small, onClick: () => loadReuseCount() }, "刷新"),
 					),
 					h("button", { type: "button", style: S.button, onClick: save, disabled: saving }, saving ? "保存中…" : "保存"),
 					statusLine(),
 				);
 			}
 
-			function renderCleanup() {
-				const disabled = !cleanupEnabled ? S.disabled : undefined;
-				const selectedIds = Object.keys(selected).filter((id) => selected[id]);
-				const allSelected = invRows.length > 0 && selectedIds.length === invRows.length;
-				const toggle = (id, on) => setSelected((cur) => ({ ...cur, [id]: on }));
+			// ---------------------------------------------------------- 4 修复清理
+			function renderFix() {
+				const selectedIds = Object.keys(selectedRoots).filter((id) => selectedRoots[id]);
+				const allSelected = roots.length > 0 && selectedIds.length === roots.length;
+				const toggleRoot = (id, on) => setSelectedRoots((cur) => ({ ...cur, [id]: on }));
 				const toggleAll = (on) => {
 					const next = {};
-					for (const row of invRows) next[row.sessionId] = on;
-					setSelected(next);
+					for (const row of roots) next[row.sessionId] = on;
+					setSelectedRoots(next);
 				};
-				async function bulk(action) {
-					const ids = selectedIds;
-					if (ids.length === 0) {
-						setInvMessage("先勾选子代理。");
-						return;
-					}
-					if (action === "delete" && !window.confirm("永久删除 " + ids.length + " 个子代理会话？不可恢复。")) return;
-					setInvMessage("执行中…");
-					let ok = 0;
-					const errors = [];
-					for (const id of ids) {
-						try {
-							await act(action, id, action === "delete" ? true : undefined);
-							ok += 1;
-						} catch (error) {
-							errors.push(String(error?.message ?? error));
-						}
-					}
-					setInvMessage("完成：" + ok + " 成功" + (errors.length ? "，" + errors.length + " 失败（" + errors[0] + "）" : ""));
-					await loadInventory(invRoot.trim());
+				const modelOptions = [];
+				for (const group of groups) {
+					const models = Array.isArray(group.models) ? group.models : [];
+					if (models.length === 0) continue;
+					modelOptions.push(
+						h("optgroup", { key: group.id, label: group.name + "（" + group.id + "）" },
+							models.map((model) => h("option", { key: group.id + "::" + model.id, value: JSON.stringify([group.id, model.id]) }, model.name + " — " + model.id)),
+						),
+					);
 				}
+				const presetOptions = (typeof rosterIds !== "undefined" && Array.isArray(rosterIds) ? rosterIds : []).map((id) => h("option", { key: id, value: id }, id));
+				const canApply = selectedIds.length > 0 && (fixModel !== "" || fixPreset !== "");
 				return h(
 					"div",
 					{ style: S.section },
-					h(Toggle, { checked: cleanupEnabled, onChange: setCleanupEnabled, label: "启用清理", hint: "关闭后 close / archive / delete 全部拒绝。" }),
-					h("div", { style: { ...S.section, ...(disabled ?? {}) } },
-						h(Toggle, { checked: allowClose, onChange: setAllowClose, label: "允许释放驻留（close）", hint: "释放 AgentHandle，不删数据。" }),
-						h(Toggle, { checked: allowArchive, onChange: setAllowArchive, label: "允许归档（archive / unarchive）" }),
-						h(Toggle, { checked: allowDelete, onChange: setAllowDelete, label: "允许永久删除（delete）", hint: "默认关闭；打开后删除仍需确认。" }),
-					),
 					h(
 						"div",
 						{ style: S.panel },
-						h("div", { style: S.panelHead }, h("span", { style: S.panelTitle }, "批量清理"), h("span", { style: S.hint }, "按父会话列出子代理，勾选后操作")),
-						h("div", { style: S.row },
-							h("input", {
-								type: "text",
-								style: S.wide,
-								value: invRoot,
-								placeholder: "父会话 ID，例如 session-28b84272-…（留空 = 全部子代理）",
-								onChange: (event) => setInvRoot(event.target.value),
-							}),
-							h("button", { type: "button", style: S.small, onClick: () => loadInventory(invRoot.trim()) }, invLoading ? "读取中…" : "列出子代理"),
+						h("div", { style: S.panelHead },
+							h("span", { style: S.panelTitle }, "主会话（未归档）"),
+							h("span", { style: S.hint }, rootsLoading ? "读取中…" : roots.length + " 个"),
+							h("span", { style: { flex: 1 } }),
+							h("button", { type: "button", style: S.small, onClick: () => loadRoots() }, "刷新"),
 						),
-						invMessage ? h("p", { style: S.hint }, invMessage) : null,
-						invRows.length > 0
-							? h(
-									"div",
-									{ style: S.section },
-									h("div", { style: S.row },
-										h("label", { style: S.row },
-											h("input", { type: "checkbox", checked: allSelected, onChange: (event) => toggleAll(event.target.checked) }),
-											h("span", { style: S.hint }, "全选（" + invRows.length + "）"),
-										),
-										h("span", { style: S.hint }, "已选 " + selectedIds.length),
-									),
-									h("div", { style: S.tableWrap },
-										h("table", { style: S.table },
-											h("colgroup", null,
-												h("col", { style: { width: 36 } }),
-												h("col", { style: { width: "30%" } }),
-												h("col", { style: { width: "28%" } }),
-												h("col", { style: { width: "14%" } }),
-												h("col", { style: { width: "10%" } }),
-											),
-											h("thead", null, h("tr", null,
-												h("th", { style: S.th }, ""),
-												h("th", { style: S.th }, "名称"),
-												h("th", { style: S.th }, "会话"),
-												h("th", { style: S.thRight }, "状态"),
-												h("th", { style: S.thRight }, "深度"),
-											)),
-											h("tbody", null, invRows.map((row) =>
-												h("tr", { key: row.sessionId, style: S.tr },
-													h("td", { style: S.td }, h("input", { type: "checkbox", checked: selected[row.sessionId] === true, onChange: (event) => toggle(row.sessionId, event.target.checked) })),
-													h("td", { style: S.td, title: row.name ?? row.sessionId }, h("span", { style: S.name }, row.name ?? "(未命名)")),
-													h("td", { style: S.td }, h("code", { style: S.code, title: row.sessionId }, shortId(row.sessionId))),
-													h("td", { style: S.tdRight }, h("span", { style: row.live ? S.badgeLive : S.badgeCold }, row.live ? "live" : "cold")),
-													h("td", { style: S.tdRight }, String(row.depth ?? "")),
-												),
-											)),
-										),
-									),
-									h("div", { style: S.row },
-										h("button", { type: "button", style: S.small, onClick: () => bulk("close") }, "释放选中"),
-										h("button", { type: "button", style: S.small, onClick: () => bulk("archive") }, "归档选中"),
-										h("button", { type: "button", style: S.small, onClick: () => bulk("delete"), disabled: !allowDelete }, "删除选中"),
-									),
-								)
-							: h("p", { style: S.hint }, "点「列出子代理」列出全部会话；或填父会话 ID，只看它及其后代。"),
-					),
-					h(
-						"div",
-						{ style: S.section },
-						h("p", { style: S.label }, "并发上限（maxActiveSubagents）"),
-						h("div", { style: S.row },
-							h("input", { type: "number", style: S.input, min: 1, max: 256, value: capacity, disabled: !capacityEnabled, onChange: (event) => setCapacity(Math.max(1, Math.min(256, Number(event.target.value) || 1))) }),
-							h("button", { type: "button", style: S.small, onClick: saveCapacity, disabled: !capacityEnabled }, "保存上限"),
-							h("span", { style: S.hint }, capacityEnabled ? "每个子代理树允许的活跃/物化子代理数。" : "容量管理已关闭（只读）。"),
-						),
-					),
-					h("button", { type: "button", style: S.button, onClick: save, disabled: saving }, saving ? "保存中…" : "保存"),
-					statusLine(),
-				);
-			}
-
-			function renderPreset() {
-				const rows = presetStatus === null ? [] : Object.entries(presetStatus.byPreset ?? {});
-				const total = presetStatus === null ? 0 : presetStatus.dead;
-				const disabled = !presetRescueEnabled ? S.disabled : undefined;
-				return h(
-					"div",
-					{ style: S.section },
-					h(Toggle, {
-						checked: presetRescueEnabled,
-						onChange: setPresetRescueEnabled,
-						label: "启用 Agent 预设自救",
-						hint: "会话记录的预设被停用或删除后，主会话与子代理都无法启动；开启后可改写到回退预设。",
-					}),
-					h(
-						"div",
-						{ style: S.panel },
+						rootsMessage ? h("p", { style: S.message }, rootsMessage) : null,
 						h(
 							"div",
-							{ style: S.panelHead },
-							h("span", { style: S.panelTitle }, "预设失效"),
-							presetStatus === null
-								? h("span", { style: S.hint }, presetMessage || "读取中…")
-								: h("span", { style: S.hint }, total === 0 ? "没有失效预设" : total + " 个会话需要处理"),
-						),
-						presetStatus === null
-							? null
-							: h(
-									"div",
-									{ style: S.stats },
-									h("div", { style: S.stat }, h("p", { style: S.statLabel }, "已扫描"), h("p", { style: S.statValue }, String(presetStatus.scanned))),
-									h("div", { style: S.stat }, h("p", { style: S.statLabel }, "健康"), h("p", { style: S.statValue }, String(presetStatus.healthy))),
-									h("div", { style: S.stat }, h("p", { style: S.statLabel }, "失效"), h("p", { style: S.statValue }, String(presetStatus.dead))),
-									h("div", { style: S.stat }, h("p", { style: S.statLabel }, "可修复"), h("p", { style: S.statValue }, String(presetStatus.repairable))),
-								),
-						presetStatus?.rosterMissing
-							? h("p", { style: S.message }, "⚠ preset registry 未挂载，无法判定失效。")
-							: null,
-						rows.length > 0
-							? h(
-									"div",
-									{ style: S.routeList },
-									rows.map(([preset, count]) =>
-										h("div", { key: preset, style: S.routeRow }, h("code", { style: S.routeText }, preset), h("span", { style: S.routeCount }, String(count))),
-									),
-								)
-							: null,
-					),
-					h(
-						"div",
-						{ style: S.panel },
-						h("div", { style: S.panelHead }, h("span", { style: S.panelTitle }, "回退预设")),
-						h(
-							"div",
-							{ style: S.row },
-							h("input", {
-								type: "text",
-								style: S.wide,
-								value: presetTarget,
-								placeholder: "预设 id，例如 standard 或 claude-code",
-								onChange: (event) => setPresetTarget(event.target.value),
-							}),
-						),
-						h("p", { style: S.hint }, "失效会话会被写入这个预设。留空则只报告、不修复。"),
-						h(
-							"div",
-							{ style: { ...S.section, ...(disabled ?? {}) } },
-							h(Toggle, {
-								checked: presetRepairRoots,
-								onChange: setPresetRepairRoots,
-								label: "同时修复主会话",
-								hint: "关闭后只处理子代理。",
-							}),
+							{ style: S.scrollBox },
 							h(
-								"div",
-								{ style: S.row },
-								h("button", { type: "button", style: S.small, onClick: () => loadPresetStatus() }, "重新扫描"),
-								h("button", { type: "button", style: S.small, onClick: () => runPresetRepair(true), disabled: presetBusy || presetTarget === "" }, "演练修复"),
-								h("button", { type: S.primary ? "button" : "button", style: S.primary, onClick: () => runPresetRepair(false), disabled: presetBusy || presetTarget === "" }, presetBusy ? "处理中…" : "立即修复"),
+								"table",
+								{ style: S.table },
+								h("colgroup", null,
+									h("col", { style: { width: 36 } }),
+									h("col", { style: { width: "52%" } }),
+									h("col", { style: { width: "26%" } }),
+									h("col", { style: { width: "22%" } }),
+								),
+								h("thead", null, h("tr", null,
+									h("th", { style: S.th }, ""),
+									h("th", { style: S.thSticky }, "会话"),
+									h("th", { style: S.thRight }, "子代理"),
+									h("th", { style: S.thRight }, "归档"),
+								)),
+								h("tbody", null,
+									roots.length === 0
+										? h("tr", null, h("td", { style: { ...S.td, textAlign: "center", opacity: 0.6 }, colSpan: 4 }, "没有主会话。"))
+										: roots.map((row) =>
+												h("tr", { key: row.sessionId, style: S.tr },
+													h("td", { style: S.td }, h("input", { type: "checkbox", checked: selectedRoots[row.sessionId] === true, onChange: (event) => toggleRoot(row.sessionId, event.target.checked) })),
+													h("td", { style: S.td }, h("code", { style: S.code, title: row.sessionId }, shortId(row.sessionId))),
+													h("td", { style: S.tdRight }, String(row.children)),
+													h("td", { style: S.tdRight }, row.archived ? "已归档" : "—"),
+												),
+											),
+								),
 							),
 						),
-						presetMessage ? h("p", { style: S.message }, presetMessage) : null,
-						h("button", { type: "button", style: S.button, onClick: save, disabled: saving }, saving ? "保存中…" : "保存"),
+						h("div", { style: S.row },
+							h("label", { style: S.row },
+								h("input", { type: "checkbox", checked: allSelected, onChange: (event) => toggleAll(event.target.checked) }),
+								h("span", { style: S.hint }, "全选"),
+							),
+							h("label", { style: S.row },
+								h("input", { type: "checkbox", checked: showArchived, onChange: (event) => { setShowArchived(event.target.checked); setTimeout(() => loadRoots(), 0); } }),
+								h("span", { style: S.hint }, "显示已归档主会话"),
+							),
+							h("span", { style: { flex: 1 } }),
+							h("span", { style: S.hint }, "已选 " + selectedIds.length),
+						),
 					),
+					h(
+						"div",
+						{ style: S.panel },
+						h("div", { style: S.panelHead }, h("span", { style: S.panelTitle }, "对选中的主会话及其所有子代理")),
+						h("div", { style: S.row },
+							h("span", { style: S.label }, "改为模型"),
+							h("select", { style: S.wide, value: fixModel, onChange: (event) => setFixModel(event.target.value) },
+								h("option", { value: "" }, "不修改"),
+								modelOptions,
+							),
+						),
+						h("div", { style: S.row },
+							h("span", { style: S.label }, "改为预设"),
+							h("select", { style: S.input, value: fixPreset, onChange: (event) => setFixPreset(event.target.value) },
+								h("option", { value: "" }, "不修改"),
+								presetOptions,
+							),
+						),
+						h("div", { style: S.row },
+							h("button", { type: "button", style: S.primary, onClick: () => runFix(false), disabled: fixing || !canApply }, fixing ? "处理中…" : "应用修复"),
+							h("button", { type: "button", style: S.small, onClick: () => runFix(true), disabled: fixing || !canApply }, "演练"),
+						),
+					),
+					h(
+						"div",
+						{ style: S.panel },
+						h("div", { style: S.panelHead }, h("span", { style: S.panelTitle }, "危险区")),
+						h("p", { style: S.hint }, "删除选中主会话下的全部子代理，主会话本身保留。不可恢复。"),
+						h("button", { type: "button", style: S.danger, onClick: () => deleteDescendants(), disabled: fixing || selectedIds.length === 0 }, "删除子代理"),
+					),
+					fixMessage ? h("p", { style: S.message }, fixMessage) : null,
 					statusLine(),
 				);
 			}
 
+			// ---------------------------------------------------------- 5 失效监控
 			function renderMonitor() {
 				const routeRows = deadStatus === null ? [] : Object.entries(deadStatus.byRoute ?? {});
 				const total = deadStatus === null ? 0 : deadStatus.dead;
 				return h(
 					"div",
 					{ style: S.section },
-
-					// ------------------------------------------------ 失效概览
+					h("div", { style: S.row },
+						h("button", { type: "button", style: S.primary, onClick: () => runRepair(false), disabled: repairing }, repairing ? "修复中…" : "一键修复模型"),
+						h("button", { type: "button", style: S.primary, onClick: () => runPresetRepair(false), disabled: repairing }, repairing ? "修复中…" : "一键修复预设"),
+						h("span", { style: { flex: 1 } }),
+						h("button", { type: "button", style: S.small, onClick: () => loadDeadStatus() }, "重新扫描"),
+					),
 					h(
 						"div",
 						{ style: S.panel },
-						h(
-							"div",
-							{ style: S.panelHead },
-							h("span", { style: S.panelTitle }, "模型失效"),
-							deadStatus === null
-								? h("span", { style: S.hint }, deadMessage || "读取中…")
-								: h("span", { style: S.hint }, total === 0 ? "没有失效路由" : total + " 个会话需要处理"),
+						h("div", { style: S.panelHead },
+							h("span", { style: S.panelTitle }, "模型"),
+							h("span", { style: S.hint }, deadStatus === null ? (deadMessage || "读取中…") : total === 0 ? "没有失效路由" : total + " 个失效"),
 						),
 						deadStatus === null
 							? null
-							: h(
-									"div",
-									{ style: S.stats },
+							: h("div", { style: S.stats },
 									h("div", { style: S.stat }, h("p", { style: S.statLabel }, "已扫描"), h("p", { style: S.statValue }, String(deadStatus.scanned))),
 									h("div", { style: S.stat }, h("p", { style: S.statLabel }, "失效"), h("p", { style: S.statValue }, String(deadStatus.dead))),
 									h("div", { style: S.stat }, h("p", { style: S.statLabel }, "可修复"), h("p", { style: S.statValue }, String(deadStatus.repairable))),
 									h("div", { style: S.stat }, h("p", { style: S.statLabel }, "延后"), h("p", { style: S.statValue }, String(deadStatus.deferred))),
 								),
 						routeRows.length > 0
-							? h(
-									"div",
-									{ style: S.routeList },
-									routeRows.map(([route, count]) =>
-										h(
-											"div",
-											{ key: route, style: S.routeRow },
-											h("code", { style: S.routeText }, route),
-											h("span", { style: S.routeCount }, String(count)),
-										),
-									),
-								)
+							? h("div", { style: S.routeList }, routeRows.map(([route, count]) => h("div", { key: route, style: S.routeRow }, h("code", { style: S.routeText }, route), h("span", { style: S.routeCount }, String(count)))))
 							: null,
-						h(
-							"div",
-							{ style: S.row },
-							h("button", { type: "button", style: S.small, onClick: () => loadDeadStatus() }, "重新扫描"),
-							h("button", { type: "button", style: S.small, onClick: () => runRepair(true), disabled: repairing }, "演练修复"),
-							h("button", { type: "button", style: S.primary, onClick: () => runRepair(false), disabled: repairing }, repairing ? "修复中…" : "立即修复"),
-						),
-						deadMessage ? h("p", { style: S.message }, deadMessage) : null,
 					),
-
-					// ------------------------------------------------ 子代理清单
 					h(
 						"div",
 						{ style: S.panel },
-						h(
-							"div",
-							{ style: S.panelHead },
-							h("span", { style: S.panelTitle }, "子代理清单"),
+						h("div", { style: S.panelHead },
+							h("span", { style: S.panelTitle }, "预设"),
+							h("span", { style: S.hint }, presetStatus === null ? (presetMessage || "读取中…") : presetStatus.dead === 0 ? "没有失效预设" : presetStatus.dead + " 个失效"),
+						),
+						presetStatus === null
+							? null
+							: h("div", { style: S.stats },
+									h("div", { style: S.stat }, h("p", { style: S.statLabel }, "已扫描"), h("p", { style: S.statValue }, String(presetStatus.scanned))),
+									h("div", { style: S.stat }, h("p", { style: S.statLabel }, "失效"), h("p", { style: S.statValue }, String(presetStatus.dead))),
+									h("div", { style: S.stat }, h("p", { style: S.statLabel }, "可修复"), h("p", { style: S.statValue }, String(presetStatus.repairable))),
+								),
+					),
+					h(
+						"div",
+						{ style: S.panel },
+						h("div", { style: S.panelHead },
+							h("span", { style: S.panelTitle }, "明细"),
 							h("span", { style: S.hint }, invLoading ? "读取中…" : invRows.length + " 条"),
 							h("span", { style: { flex: 1 } }),
 							h("button", { type: "button", style: S.small, onClick: () => loadInventory("") }, "刷新"),
@@ -938,44 +1044,29 @@ window.__ModuleLoader__.load({
 						invMessage ? h("p", { style: S.message }, invMessage) : null,
 						h(
 							"div",
-							{ style: S.tableWrap },
+							{ style: S.scrollBox },
 							h(
 								"table",
 								{ style: S.table },
-								h(
-									"colgroup",
-									null,
-									h("col", { style: { width: "26%" } }),
-									h("col", { style: { width: "26%" } }),
-									h("col", { style: { width: "26%" } }),
-									h("col", { style: { width: "12%" } }),
-									h("col", { style: { width: "10%" } }),
+								h("colgroup", null,
+									h("col", { style: { width: "34%" } }),
+									h("col", { style: { width: "34%" } }),
+									h("col", { style: { width: "18%" } }),
+									h("col", { style: { width: "14%" } }),
 								),
-								h(
-									"thead",
-									null,
-									h(
-										"tr",
-										null,
-										h("th", { style: S.th }, "名称"),
-										h("th", { style: S.th }, "会话"),
-										h("th", { style: S.th }, "父会话"),
-										h("th", { style: S.thRight }, "状态"),
-										h("th", { style: S.thRight }, "深度"),
-									),
-								),
-								h(
-									"tbody",
-									null,
+								h("thead", null, h("tr", null,
+									h("th", { style: S.thSticky }, "名称"),
+									h("th", { style: S.thSticky }, "会话"),
+									h("th", { style: S.thRight }, "状态"),
+									h("th", { style: S.thRight }, "深度"),
+								)),
+								h("tbody", null,
 									invRows.length === 0
-										? h("tr", null, h("td", { style: { ...S.td, textAlign: "center", opacity: 0.6 }, colSpan: 5 }, "当前没有子代理。"))
+										? h("tr", null, h("td", { style: { ...S.td, textAlign: "center", opacity: 0.6 }, colSpan: 4 }, "当前没有子代理。"))
 										: invRows.map((row) =>
-												h(
-													"tr",
-													{ key: row.sessionId, style: S.tr },
+												h("tr", { key: row.sessionId, style: S.tr },
 													h("td", { style: S.td, title: row.name ?? row.sessionId }, h("span", { style: S.name }, row.name ?? "(未命名)")),
 													h("td", { style: S.td }, h("code", { style: S.code, title: row.sessionId }, shortId(row.sessionId))),
-													h("td", { style: S.td }, row.parentSession ? h("code", { style: S.code, title: row.parentSession }, shortId(row.parentSession)) : h("span", { style: S.hint }, "—")),
 													h("td", { style: S.tdRight }, h("span", { style: row.live ? S.badgeLive : S.badgeCold }, row.live ? "live" : "cold")),
 													h("td", { style: S.tdRight }, String(row.depth ?? "")),
 												),
@@ -984,36 +1075,7 @@ window.__ModuleLoader__.load({
 							),
 						),
 					),
-
-					h("p", { style: S.hint }, "监控为只读；释放 / 归档 / 删除请到「清理与容量」。"),
-				);
-			}
-
-			function renderAdvanced() {
-				return h(
-					"div",
-					{ style: S.section },
-					h(Toggle, { checked: repairSelectionPolicy, onChange: setRepairSelectionPolicy, label: "同时修复 subagent/model-selection-policy 白名单" }),
-					h("div", { style: S.row },
-						h("span", { style: S.label }, "作用范围"),
-						h("select", { style: S.input, value: scope, onChange: (event) => setScope(event.target.value) },
-							h("option", { value: "subagents" }, "仅子代理"),
-							h("option", { value: "all-sessions" }, "所有会话"),
-						),
-					),
-					h("div", null,
-						h(Toggle, { checked: repairRootSessions, onChange: setRepairRootSessions, label: "同时修主会话" }),
-					),
-					h(Toggle, { checked: pinInheritedChildren, onChange: setPinInheritedChildren, label: "修复无自身选择的子代理" }),
-					h(NumberField, { label: "单次上限", value: maxRepairsPerRun, min: 1, max: 500, onChange: setMaxRepairsPerRun, suffix: "个" }),
-					h(NumberField, { label: "探测超时", value: capabilityTimeoutMs, min: 500, max: 30000, onChange: setCapabilityTimeoutMs, suffix: "ms" }),
-					h(NumberField, { label: "缓存", value: cacheTtlSeconds, min: 5, max: 3600, onChange: setCacheTtlSeconds, suffix: "秒" }),
-					h(Toggle, { checked: auditLog, onChange: setAuditLog, label: "写审计日志" }),
-					h("div", { style: S.row },
-						h("span", { style: S.label }, "审计路径"),
-						h("input", { type: "text", style: S.wide, value: auditPath, placeholder: "默认 ~/.dsh/logs/subagent-model-rescue/audit.jsonl", onChange: (event) => setAuditPath(event.target.value) }),
-					),
-					h("button", { type: "button", style: S.button, onClick: save, disabled: saving }, saving ? "保存中…" : "保存"),
+					h("p", { style: S.hint }, "监控为只读；释放 / 归档 / 删除请到「修复清理」。"),
 					statusLine(),
 				);
 			}
@@ -1023,19 +1085,15 @@ window.__ModuleLoader__.load({
 			if (status === "error") return h("div", { style: S.card }, tabBar(), h("p", { style: S.value }, "读取配置失败：" + message));
 
 			const body =
-				tab === "rescue"
-					? renderRescue()
-					: tab === "preset"
-						? renderPreset()
+				tab === "config"
+					? renderConfig()
 					: tab === "reuse"
 						? renderReuse()
-						: tab === "cleanup"
-							? renderCleanup()
+						: tab === "fix"
+							? renderFix()
 							: tab === "monitor"
 								? renderMonitor()
-								: tab === "advanced"
-									? renderAdvanced()
-									: renderOverview();
+								: renderGlobal();
 
 			return h("div", { style: S.card }, tabBar(), body);
 		}

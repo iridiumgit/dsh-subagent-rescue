@@ -344,3 +344,36 @@ test("preset comes from the persistence header even when readEvents loses it", a
 	assert.equal(plan.rows[0].preset, "flash-lean-ptc-v3");
 	assert.equal(plan.candidates[0].target, "standard");
 });
+
+// ------------------------------------------------ root-scoped batch operations
+
+test("cleanup.remove refuses a root session, so delete-descendants never touches it", async () => {
+	const rootLike = {
+		async stat() { return { header: { id: "root-1" } }; },
+		async list() { return []; },
+	};
+	const cleanup = createCleanup({ persistence: rootLike, workspaceRegistry: { unarchiveSession: async () => {} } });
+	const result = await cleanup.remove("root-1", { confirm: true });
+	assert.equal(result.mode, "not-subagent");
+	assert.equal(result.ok, false);
+});
+
+test("descendant walk collects multi-level children only", () => {
+	const tree = buildTree([
+		{ header: { id: "root", cwd: "/x", delegationDepth: 0 } },
+		{ header: { id: "a", parentSession: "root", origin: "subagent" } },
+		{ header: { id: "b", parentSession: "a", origin: "subagent" } },
+		{ header: { id: "other", cwd: "/y", delegationDepth: 0 } },
+	]);
+	const ids = [];
+	const walk = (parent) => {
+		for (const snapshot of tree.byId.values()) {
+			if (snapshot.header?.parentSession !== parent) continue;
+			ids.push(snapshot.header.id);
+			walk(snapshot.header.id);
+		}
+	};
+	walk("root");
+	assert.deepEqual(ids.sort(), ["a", "b"]);
+	assert.equal(ids.includes("root"), false, "root itself is never included");
+});
