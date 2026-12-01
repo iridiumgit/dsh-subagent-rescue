@@ -101,3 +101,57 @@ test("the policy is off unless explicitly enabled", () => {
 	assert.equal(normalizeConfig({ forceSubagentRoute: true }).forceSubagentRoute, true);
 	assert.equal(normalizeConfig({ forceSubagentRoute: "yes" }).forceSubagentRoute, false, "only a real boolean turns it on");
 });
+// The second half of force mode: a child that recorded its OWN selection can
+// still be on a model the operator does not want subagents to use. DSH writes
+// the parent route into the child at spawn time, so this — not the inherited
+// case — is what actually happens in practice.
+test("a child carrying its own off-chain selection is repinned in force mode", async () => {
+	const availability = { async probe() { return OK(); } };
+	const repairer = {
+		async readEvents(id) {
+			return {
+				events: id === "child" ? [header("llmhub", "claude-opus-5-5")] : [header("llmhub", "claude-opus-5-5")],
+				channel: "persisted",
+			};
+		},
+		async repairRoute() { return { ok: true, mode: "persisted", seq: 9 }; },
+	};
+	const run = async (force) => {
+		const config = normalizeConfig({ forceSubagentRoute: force, fallbackChain: [{ provider: "alpha", model: "flash" }] });
+		const scanner = createScanner({
+			persistence: { async list() { return SNAPSHOTS; } },
+			availability,
+			repairer,
+			getConfig: () => config,
+			rootRouteOf: async () => null,
+		});
+		return (await scanner.plan({ sessionIds: ["child"] })).rows[0];
+	};
+
+	const off = await run(false);
+	assert.equal(off.status, "healthy", "an explicit selection must be respected when force mode is off");
+	assert.equal(off.target, null);
+
+	const on = await run(true);
+	assert.equal(on.status, "off-chain", "an off-chain own selection must be pinned in force mode");
+	assert.deepEqual(on.target, { provider: "alpha", model: "flash" });
+});
+
+test("a child already on a chain entry stays healthy in force mode", async () => {
+	const availability = { async probe() { return OK(); } };
+	const repairer = {
+		async readEvents(id) { return { events: id === "child" ? [header("alpha", "flash")] : [], channel: "persisted" }; },
+		async repairRoute() { return { ok: true, mode: "noop", seq: 1 }; },
+	};
+	const config = normalizeConfig({ forceSubagentRoute: true, fallbackChain: [{ provider: "alpha", model: "flash" }] });
+	const scanner = createScanner({
+		persistence: { async list() { return SNAPSHOTS; } },
+		availability,
+		repairer,
+		getConfig: () => config,
+		rootRouteOf: async () => null,
+	});
+	const row = (await scanner.plan({ sessionIds: ["child"] })).rows[0];
+	assert.equal(row.status, "healthy");
+	assert.equal(row.target, null);
+});
