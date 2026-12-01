@@ -1091,6 +1091,11 @@ h("td", { style: S.td }, h("code", { style: S.code, title: row.sessionId }, shor
 			function renderMonitor() {
 				const routeRows = deadStatus === null ? [] : Object.entries(deadStatus.byRoute ?? {});
 				const total = deadStatus === null ? 0 : deadStatus.dead;
+				// A repaired session keeps naming its old provider in history — the
+				// past cannot be rewritten. Those are listed apart so the "失效" count
+				// can actually fall after a repair instead of looking frozen.
+				const historyRows = deadStatus === null ? [] : Object.entries(deadStatus.historicalByRoute ?? {});
+				const historyTotal = deadStatus === null ? 0 : (deadStatus.historical ?? 0);
 				return h(
 					"div",
 					{ style: S.section },
@@ -1105,7 +1110,7 @@ h("td", { style: S.td }, h("code", { style: S.code, title: row.sessionId }, shor
 						{ style: S.panel },
 						h("div", { style: S.panelHead },
 							h("span", { style: S.panelTitle }, "模型"),
-							h("span", { style: S.hint }, deadStatus === null ? (deadMessage || "读取中…") : total === 0 ? "没有失效路由" : total + " 个失效"),
+							h("span", { style: S.hint }, deadStatus === null ? (deadMessage || "读取中…") : total === 0 ? "没有会失败的模型路由" : total + " 个失效（下次启动会失败）"),
 						),
 						deadStatus === null
 							? null
@@ -1114,9 +1119,19 @@ h("td", { style: S.td }, h("code", { style: S.code, title: row.sessionId }, shor
 									h("div", { style: S.stat }, h("p", { style: S.statLabel }, "失效"), h("p", { style: S.statValue }, String(deadStatus.dead))),
 									h("div", { style: S.stat }, h("p", { style: S.statLabel }, "可修复"), h("p", { style: S.statValue }, String(deadStatus.repairable))),
 									h("div", { style: S.stat }, h("p", { style: S.statLabel }, "延后"), h("p", { style: S.statValue }, String(deadStatus.deferred))),
+									historyTotal > 0 ? h("div", { style: S.stat }, h("p", { style: S.statLabel }, "历史失效"), h("p", { style: S.statValue }, String(historyTotal))) : null,
 								),
+						historyTotal > 0
+							? h("p", { style: S.hint }, "「历史失效」是这些会话历史上用过的死厂商：它们下次启动已经会走健康模型，不需要再修，也无法改写过去。")
+							: null,
 						routeRows.length > 0
 							? h("div", { style: S.routeList }, routeRows.map(([route, count]) => h("div", { key: route, style: S.routeRow }, h("code", { style: S.routeText }, route), h("span", { style: S.routeCount }, String(count)))))
+							: null,
+						historyRows.length > 0
+							? h("div", { style: S.routeList, opacity: 0.6 },
+									h("p", { style: S.statLabel }, "历史失效（已修好，无需再修）"),
+									historyRows.map(([route, count]) => h("div", { key: "h-" + route, style: S.routeRow }, h("code", { style: S.routeText }, route), h("span", { style: S.routeCount }, String(count)))),
+								)
 							: null,
 					),
 					h(
