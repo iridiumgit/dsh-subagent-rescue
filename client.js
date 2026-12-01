@@ -24,9 +24,10 @@ window.__ModuleLoader__.load({
 		const rootColumns = (h) =>
 			h("colgroup", null,
 				h("col", { style: { width: 36 } }),
-				h("col", { style: { width: "52%" } }),
-				h("col", { style: { width: "26%" } }),
-				h("col", { style: { width: "22%" } }),
+				h("col", { style: { width: "34%" } }),
+				h("col", { style: { width: "34%" } }),
+				h("col", { style: { width: "18%" } }),
+				h("col", { style: { width: "14%" } }),
 			);
 
 		const TABS = [
@@ -415,6 +416,39 @@ window.__ModuleLoader__.load({
 				}
 			}
 
+			/** Look up one exact root id and select it immediately.
+			 *  Typing an id must not require refreshing the whole list first. */
+			async function pickRootById(rawId) {
+				const id = String(rawId ?? "").trim();
+				if (id === "") return;
+				const known = roots.find((row) => row.sessionId === id);
+				if (known !== undefined) {
+					setSelectedRoots((cur) => ({ ...cur, [id]: true }));
+					setRootsMessage("已选中 " + shortId(id));
+					return;
+				}
+				setRootsLoading(true);
+				setRootsMessage("查找 " + shortId(id) + " …");
+				try {
+					const response = await fetch(apiUrl("/api/subagent-rescue/roots?id=" + encodeURIComponent(id)));
+					const data = await readJson(response);
+					if (data?.ok !== true) throw new Error(data?.error ?? "roots failed");
+					const found = Array.isArray(data.value?.roots) ? data.value.roots : [];
+					if (found.length === 0) {
+						setRootsMessage("没有这个主会话：" + id);
+						return;
+					}
+					const hit = found[0];
+					setRoots((cur) => (cur.some((row) => row.sessionId === hit.sessionId) ? cur : [hit, ...cur]));
+					setSelectedRoots((cur) => ({ ...cur, [hit.sessionId]: true }));
+					setRootsMessage("已选中 " + shortId(hit.sessionId) + (hit.title ? " · " + hit.title : "") + "（子代理 " + hit.children + " 个）");
+				} catch (error) {
+					setRootsMessage("查找失败：" + describeError(error));
+				} finally {
+					setRootsLoading(false);
+				}
+			}
+
 			async function loadRoots() {
 				setRootsLoading(true);
 				setRootsMessage("");
@@ -764,6 +798,7 @@ window.__ModuleLoader__.load({
 						h(Toggle, { checked: rescueEnabled, onChange: setRescueEnabled, label: "启用模型自救", hint: "失效路由可扫描、可修复。" }),
 						h(Toggle, { checked: presetRescueEnabled, onChange: setPresetRescueEnabled, label: "启用预设自救", hint: "失效预设可扫描、可修复。" }),
 						h(Toggle, { checked: reuseEnabled, onChange: setReuseEnabled, label: "启用复用督促", hint: "每轮提示模型优先继续旧子代理。" }),
+						h(Toggle, { checked: forceSubagentRoute, onChange: setForceSubagentRoute, label: "强制子代理用清单模型", hint: "开启后，子代理一律落到「自救配置」清单里的模型，不继承主会话正在用的模型。适合主会话用贵模型、子代理用便宜模型。" }),
 					),
 					h("button", { type: "button", style: S.button, onClick: save, disabled: saving }, saving ? "保存中…" : "保存"),
 					statusLine(),
@@ -866,7 +901,6 @@ window.__ModuleLoader__.load({
 						h("div", { style: S.panelHead }, h("span", { style: S.panelTitle }, "范围与审计")),
 						h(Toggle, { checked: repairRootSessions, onChange: setRepairRootSessions, label: "同时修主会话" }),
 						h(Toggle, { checked: pinInheritedChildren, onChange: setPinInheritedChildren, label: "修复无自身选择的子代理" }),
-						h(Toggle, { checked: forceSubagentRoute, onChange: setForceSubagentRoute, label: "强制子代理用清单模型", hint: "开启后，没有自己模型设置的子代理一律钉到清单第一个可用项，不再继承主会话的模型。适合「主会话用贵模型、子代理用便宜模型」。" }),
 						h(NumberField, { label: "单次上限", value: maxRepairsPerRun, min: 1, max: 500, onChange: setMaxRepairsPerRun, suffix: "个" }),
 						h(NumberField, { label: "探测超时", value: capabilityTimeoutMs, min: 500, max: 30000, onChange: setCapabilityTimeoutMs, suffix: "ms" }),
 						h(NumberField, { label: "缓存", value: cacheTtlSeconds, min: 5, max: 3600, onChange: setCacheTtlSeconds, suffix: "秒" }),
@@ -961,9 +995,11 @@ window.__ModuleLoader__.load({
 								type: "search",
 								style: S.wide,
 								value: rootSearch,
-								placeholder: "搜索会话 ID",
+								placeholder: "输入完整主会话 ID 直接选中，或输入片段过滤",
 								onChange: (event) => setRootSearch(event.target.value),
+								onKeyDown: (event) => { if (event.key === "Enter") pickRootById(rootSearch); },
 							}),
+							h("button", { type: "button", style: S.small, onClick: () => pickRootById(rootSearch), disabled: rootSearch.trim() === "" }, "按 ID 选中"),
 							rootSearch === "" ? null : h("button", { type: "button", style: S.small, onClick: () => setRootSearch("") }, "清除"),
 							h("span", { style: S.hint }, "匹配 " + visibleRoots.length + " / " + roots.length),
 						),
@@ -975,6 +1011,7 @@ window.__ModuleLoader__.load({
 							rootColumns(h),
 							h("thead", null, h("tr", null,
 								h("th", { style: S.th }, ""),
+								h("th", { style: S.th }, "会话名称"),
 								h("th", { style: S.th }, "会话"),
 								h("th", { style: S.thRight }, "子代理"),
 								h("th", { style: S.thRight }, "归档"),
@@ -989,11 +1026,12 @@ window.__ModuleLoader__.load({
 								rootColumns(h),
 								h("tbody", null,
 									visibleRoots.length === 0
-										? h("tr", null, h("td", { style: { ...S.td, textAlign: "center", opacity: 0.6 }, colSpan: 4 }, roots.length === 0 ? "没有主会话。" : "没有匹配的会话。"))
+										? h("tr", null, h("td", { style: { ...S.td, textAlign: "center", opacity: 0.6 }, colSpan: 5 }, roots.length === 0 ? "没有主会话。" : "没有匹配的会话。"))
 										: visibleRoots.map((row) =>
 												h("tr", { key: row.sessionId, style: S.tr },
 													h("td", { style: S.td }, h("input", { type: "checkbox", checked: selectedRoots[row.sessionId] === true, onChange: (event) => toggleRoot(row.sessionId, event.target.checked) })),
-													h("td", { style: S.td }, h("code", { style: S.code, title: row.sessionId }, shortId(row.sessionId))),
+																										h("td", { style: S.td, title: row.title ?? "" }, h("span", { style: S.name }, row.title ?? "(未命名)")),
+h("td", { style: S.td }, h("code", { style: S.code, title: row.sessionId }, shortId(row.sessionId))),
 													h("td", { style: S.tdRight }, String(row.children)),
 													h("td", { style: S.tdRight }, row.archived ? "已归档" : "—"),
 												),
