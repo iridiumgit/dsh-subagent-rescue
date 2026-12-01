@@ -22,7 +22,7 @@ function sessionHarness(headers) {
 }
 
 /** Capture the routes `createRescueRoutes` registers on the connection service. */
-function routesFor(headers, { archived = [] } = {}) {
+function routesFor(headers, { archived = [], projections = null } = {}) {
 	const registered = [];
 	const connection = { fetch: { register: (route) => { registered.push(route); return () => {}; } } };
 	createRescueRoutes({
@@ -35,6 +35,7 @@ function routesFor(headers, { archived = [] } = {}) {
 		presetRescue: null,
 		repairer: null,
 		persistence: () => sessionHarness(headers),
+		projections,
 		workspaceRegistry: () => ({ archivedSessionIds: archived }),
 		getConfig: () => ({}),
 		logger: null,
@@ -122,4 +123,93 @@ test("?id= for an unknown session returns an empty list, not everything", async 
 	const body = await response.json();
 	assert.equal(body.ok, true);
 	assert.equal(body.value.roots.length, 0);
+});
+
+// ---------------------------------------------------------------------------
+// Session title resolution.
+//
+// Regression guard for "会话名称 column always shows (未命名)".
+//
+// `persistence.list()` returns `{ header, formatStatus, revision, sizeBytes,
+// location }` — no `projections` — and the log header carries no `title`. The
+// route used to read `snapshot?.projections?.values?.title ?? header.title`,
+// which is always `undefined`, so every row rendered "(未命名)". The name has
+// to come from the projection cache instead.
+
+/** Projection-cache stand-in: `cachedSnapshot` / `cachedPredecessorTitle`. */
+function projectionsHarness({ current = {}, predecessor = {} } = {}) {
+	return {
+		cachedSnapshot(header, keys) {
+			const title = current[header.id];
+			if (title === undefined) return undefined;
+			return { asOfSeq: 1, values: { title } };
+		},
+		cachedPredecessorTitle(header) {
+			const title = predecessor[header.id];
+			if (title === undefined) return undefined;
+			return { asOfSeq: 0, values: { title } };
+		},
+	};
+}
+
+test("title comes from the projection cache (cachedSnapshot)", async () => {
+	const routes = routesFor(HEADERS, {
+		projections: projectionsHarness({ current: { "root-a": "我的主会话" } }),
+	});
+	const body = await (await fetchRoute(routes, ROOTS, "http://127.0.0.1:3080" + ROOTS)).json();
+	const row = body.value.roots.find((entry) => entry.sessionId === "root-a");
+	assert.equal(row.title, "我的主会话");
+	// Sessions the cache knows nothing about stay unnamed rather than crashing.
+	assert.equal(body.value.roots.find((entry) => entry.sessionId === "root-b").title, null);
+});
+
+test("title falls back to cachedPredecessorTitle when cachedSnapshot misses", async () => {
+	const routes = routesFor(HEADERS, {
+		// `root-b` is a predecessor checkpoint: cachedSnapshot rejects it, only
+		// the title-only predecessor hint can answer.
+		projections: projectionsHarness({ predecessor: { "root-b": "前驱会话" } }),
+	});
+	const body = await (await fetchRoute(routes, ROOTS, "http://127.0.0.1:3080" + ROOTS)).json();
+	const row = body.value.roots.find((entry) => entry.sessionId === "root-b");
+	assert.equal(row.title, "前驱会话");
+});
+
+test("an unknown title stays null and the route still answers 200", async () => {
+	const routes = routesFor(HEADERS, { projections: projectionsHarness() });
+	const response = await fetchRoute(routes, ROOTS, "http://127.0.0.1:3080" + ROOTS);
+	assert.equal(response.status, 200);
+	const body = await response.json();
+	assert.equal(body.ok, true);
+	assert.equal(body.value.roots.every((row) => row.title === null), true);
+});
+
+test("a missing projection cache never breaks /roots", async () => {
+	const routes = routesFor(HEADERS, { projections: null });
+	const response = await fetchRoute(routes, ROOTS, "http://127.0.0.1:3080" + ROOTS);
+	assert.equal(response.status, 200);
+	const body = await response.json();
+	assert.equal(body.ok, true);
+	assert.equal(body.value.roots.length, 3);
+	assert.equal(body.value.roots.every((row) => row.title === null), true);
+});
+
+test("a throwing projection cache degrades to an unnamed row, not a 500", async () => {
+	const routes = routesFor(HEADERS, {
+		projections: {
+			cachedSnapshot() { throw new Error("cache exploded"); },
+			cachedPredecessorTitle() { throw new Error("cache exploded"); },
+		},
+	});
+	const response = await fetchRoute(routes, ROOTS, "http://127.0.0.1:3080" + ROOTS);
+	assert.equal(response.status, 200);
+	const body = await response.json();
+	assert.equal(body.ok, true);
+	assert.equal(body.value.roots.every((row) => row.title === null), true);
+});
+
+test("header.title is used as the last resort", async () => {
+	const headers = [{ id: "root-a", createdAt: 3, cwd: "/w/a", title: "旧式标题" }];
+	const routes = routesFor(headers, { projections: projectionsHarness() });
+	const body = await (await fetchRoute(routes, ROOTS, "http://127.0.0.1:3080" + ROOTS)).json();
+	assert.equal(body.value.roots[0].title, "旧式标题");
 });
