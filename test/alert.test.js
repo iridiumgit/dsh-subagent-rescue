@@ -85,6 +85,16 @@ test("clear() drops everything", () => {
 	assert.equal(alert.text(), "");
 });
 
+test("names the main session as such when a fatal failure hits it", () => {
+	const { now } = makeClock();
+	const alert = createRescueAlert({ getConfig: () => CFG, now });
+	alert.note({ sessionId: "root", route: DEAD, repaired: true, target: GOOD, root: true, detail: "额度耗尽（quota-exhausted）：insufficient_balance" });
+	const text = alert.text();
+	assert.match(text, /`workbuddy\/deepseek-v4\.1-flash`（主会话）/, "the reader is the main session; calling it a subagent is wrong");
+	assert.match(text, /已自动切到 scwoool\/deepseek-v4\.1-flash/);
+	assert.match(text, /额度耗尽/, "the reason must be visible, not just the route");
+});
+
 test("the last report for a session wins", () => {
 	const { now } = makeClock();
 	const alert = createRescueAlert({ getConfig: () => CFG, now });
