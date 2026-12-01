@@ -458,7 +458,7 @@ window.__ModuleLoader__.load({
 					const data = await readJson(response);
 					if (data?.ok !== true) throw new Error(data?.error ?? "preset repair failed");
 					const v = data.value;
-					setPresetMessage((dryRun ? "演练完成：" : "修复完成：") + "写入 " + v.written + " · 跳过 " + v.noop + " · 失败 " + v.failed + " · 延后 " + v.skipped);
+					setPresetMessage((dryRun ? "演练完成：" : "修复完成：") + "写入 " + v.written + " · 已是目标 " + v.noop + " · 失败 " + v.failed + " · 延后 " + v.skipped);
 					await loadPresetStatus();
 				} catch (error) {
 					setPresetMessage("修复失败：" + describeError(error));
@@ -502,7 +502,7 @@ window.__ModuleLoader__.load({
 							});
 							const data = await readJson(response);
 							if (data?.ok !== true) throw new Error(data?.error ?? "repair failed");
-							lines.push(shortId(rootId) + " 模型：" + (dryRun ? "待写 " : "写入 ") + data.value.written + " · 跳过 " + data.value.noop + " · 失败 " + data.value.failed);
+							lines.push(shortId(rootId) + " 模型：" + (dryRun ? "待写 " : "写入 ") + data.value.written + " · 已是目标 " + data.value.noop + " · 失败 " + data.value.failed);
 						}
 						if (fixPreset !== "") {
 							const response = await fetch(apiUrl("/api/subagent-rescue/preset-repair"), {
@@ -512,7 +512,7 @@ window.__ModuleLoader__.load({
 							});
 							const data = await readJson(response);
 							if (data?.ok !== true) throw new Error(data?.error ?? "preset repair failed");
-							lines.push(shortId(rootId) + " 预设：" + (dryRun ? "待写 " : "写入 ") + data.value.written + " · 跳过 " + data.value.noop + " · 失败 " + data.value.failed);
+							lines.push(shortId(rootId) + " 预设：" + (dryRun ? "待写 " : "写入 ") + data.value.written + " · 已是目标 " + data.value.noop + " · 失败 " + data.value.failed);
 						}
 					}
 					setFixMessage((dryRun ? "演练完成：" : "修复完成：") + "\n" + lines.join("\n"));
@@ -579,7 +579,7 @@ window.__ModuleLoader__.load({
 					if (data?.ok !== true) throw new Error(data?.error ?? "repair failed");
 					const v = data.value;
 					setDeadMessage(
-						(dryRun ? "演练完成：" : "修复完成：") + "写入 " + v.written + " · 跳过 " + v.noop + " · 失败 " + v.failed + " · 延后 " + v.skipped,
+						(dryRun ? "演练完成：" : "修复完成：") + "写入 " + v.written + " · 已是目标 " + v.noop + " · 失败 " + v.failed + " · 延后 " + v.skipped,
 					);
 					await loadDeadStatus();
 				} catch (error) {
@@ -775,7 +775,7 @@ window.__ModuleLoader__.load({
 					if (models.length === 0) continue;
 					options.push(
 						h("optgroup", { key: group.id, label: group.name + "（" + group.id + "）" },
-							models.map((model) => h("option", { key: group.id + "::" + model.id, value: JSON.stringify([group.id, model.id]) }, model.name + " — " + model.id)),
+							models.map((model) => h("option", { key: group.id + "::" + model.id, value: JSON.stringify([group.id, model.id]) }, (model.name ? model.name + " — " : "") + group.id + "/" + model.id)),
 						),
 					);
 				}
@@ -932,7 +932,7 @@ window.__ModuleLoader__.load({
 					if (models.length === 0) continue;
 					modelOptions.push(
 						h("optgroup", { key: group.id, label: group.name + "（" + group.id + "）" },
-							models.map((model) => h("option", { key: group.id + "::" + model.id, value: JSON.stringify([group.id, model.id]) }, model.name + " — " + model.id)),
+							models.map((model) => h("option", { key: group.id + "::" + model.id, value: JSON.stringify([group.id, model.id]) }, (model.name ? model.name + " — " : "") + group.id + "/" + model.id)),
 						),
 					);
 				}
