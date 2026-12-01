@@ -190,6 +190,7 @@ window.__ModuleLoader__.load({
 			const [scope, setScope] = useState("subagents");
 			const [repairRootSessions, setRepairRootSessions] = useState(false);
 			const [pinInheritedChildren, setPinInheritedChildren] = useState(true);
+			const [forceSubagentRoute, setForceSubagentRoute] = useState(false);
 			const [maxRepairsPerRun, setMaxRepairsPerRun] = useState(50);
 			const [capabilityTimeoutMs, setCapabilityTimeoutMs] = useState(3000);
 			const [cacheTtlSeconds, setCacheTtlSeconds] = useState(60);
@@ -271,6 +272,7 @@ window.__ModuleLoader__.load({
 						setScope(v.scope === "all-sessions" ? "all-sessions" : "subagents");
 						setRepairRootSessions(v.repairRootSessions === true);
 						setPinInheritedChildren(v.pinInheritedChildren !== false);
+						setForceSubagentRoute(v.forceSubagentRoute === true);
 						setMaxRepairsPerRun(v.maxRepairsPerRun ?? 50);
 						setCapabilityTimeoutMs(v.capabilityTimeoutMs ?? 3000);
 						setCacheTtlSeconds(v.cacheTtlSeconds ?? 60);
@@ -691,6 +693,7 @@ window.__ModuleLoader__.load({
 								scope,
 								repairRootSessions,
 								pinInheritedChildren,
+								forceSubagentRoute,
 								maxRepairsPerRun,
 								capabilityTimeoutMs,
 								cacheTtlSeconds,
@@ -863,6 +866,7 @@ window.__ModuleLoader__.load({
 						h("div", { style: S.panelHead }, h("span", { style: S.panelTitle }, "范围与审计")),
 						h(Toggle, { checked: repairRootSessions, onChange: setRepairRootSessions, label: "同时修主会话" }),
 						h(Toggle, { checked: pinInheritedChildren, onChange: setPinInheritedChildren, label: "修复无自身选择的子代理" }),
+						h(Toggle, { checked: forceSubagentRoute, onChange: setForceSubagentRoute, label: "强制子代理用清单模型", hint: "开启后，没有自己模型设置的子代理一律钉到清单第一个可用项，不再继承主会话的模型。适合「主会话用贵模型、子代理用便宜模型」。" }),
 						h(NumberField, { label: "单次上限", value: maxRepairsPerRun, min: 1, max: 500, onChange: setMaxRepairsPerRun, suffix: "个" }),
 						h(NumberField, { label: "探测超时", value: capabilityTimeoutMs, min: 500, max: 30000, onChange: setCapabilityTimeoutMs, suffix: "ms" }),
 						h(NumberField, { label: "缓存", value: cacheTtlSeconds, min: 5, max: 3600, onChange: setCacheTtlSeconds, suffix: "秒" }),
